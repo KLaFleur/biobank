@@ -84,7 +84,6 @@ class CSVImport extends \LORIS\cbigr_api\Endpoint
         $fileDate = date('Ymd_His');
 
         $targetdir = "/data/biobank/imports/";
-        $logdir = "/data/biobank/logs/";
         // Ensure the server is properly configured.
         if (!is_writable($targetdir)) {
             return new \LORIS\Http\Response\JSON\Forbidden(
@@ -198,8 +197,12 @@ class CSVImport extends \LORIS\cbigr_api\Endpoint
             []
         );
         $candidateById = [];
+        $candidateByPSCID = [];
         foreach ($candidateRows as $c) {
             $candidateById[$c['CandID']] = $c;
+            if ($c['PSCID'] !== null && $c['PSCID'] !== '') {
+                $candidateByPSCID[$this->normalizeCsvKey($c['PSCID'])] = $c['CandID'];
+            }
         }
 
         $NBCextID = $DB->pselectOne(
@@ -513,8 +516,6 @@ class CSVImport extends \LORIS\cbigr_api\Endpoint
 
             $examinerID = null;
             if (isset($row['COLLECTION_TECHNICIAN'])) {
-                error_log("COLLECTION_TECHNICIAN: ".$row['COLLECTION_TECHNICIAN']);
-                $examinerID = $examinerList[$row['COLLECTION_TECHNICIAN']];
                 $examinerID = $examinerList[$row['COLLECTION_TECHNICIAN']] ?? null;
                 if ($examinerID === null) {
                     $errors[$ukey]['COLLECTION_TECHNICIAN'] = "Unknown examiner '{$row['COLLECTION_TECHNICIAN']}'";
@@ -574,7 +575,9 @@ class CSVImport extends \LORIS\cbigr_api\Endpoint
                 $DOB = $row['DOB'] ?? null;
                 $candidateID = $externalIDKey === ''
                     ? null
-                    : ($externalIDList[$externalIDKey] ?? null);
+                    : ($externalIDList[$externalIDKey]
+                        ?? $candidateByPSCID[$externalIDKey]
+                        ?? null);
                 $candidateInfo = $candidateID === null
                     ? null
                     : ($candidateById[$candidateID] ?? null);
@@ -593,23 +596,9 @@ class CSVImport extends \LORIS\cbigr_api\Endpoint
                         continue;
                     }
 
-                    $newCandCenter = $currentSiteID !== null
-                        ? new \CenterID((string) $currentSiteID)
-                        : $fallbackCenterID;
+                    $newCandCenter = new \CenterID((string) $currentSiteID);
 
                     try {
-                        error_log(
-                            '[CSVImport] CREATE candidate for row '.$ukey.': '.
-                            json_encode(
-                                [
-                                    'ExternalID' => $externalID,
-                                    'CenterID' => (string) $newCandCenter,
-                                    'ProjectID' => $biobankProjectID,
-                                    'Sex' => $row['SEX'],
-                                ],
-                                JSON_UNESCAPED_SLASHES
-                            )
-                        );
                     //TODO FIX CANDIDATE CREATION. replace Default DOB logic. Sex logic?
                         $cid = (string) \Candidate::createNew(
                             $newCandCenter,
@@ -772,7 +761,7 @@ class CSVImport extends \LORIS\cbigr_api\Endpoint
                         fwrite(
                             $logActive,
                             $ukey.' --> Diagnosis '.$diagnosisName.
-                            ' not inserted, candidate has existing diagnosis '.$
+                            ' not inserted, candidate has existing diagnosis '.
                             $existingDiagnosis."\n"
                         );
                     }
@@ -934,7 +923,7 @@ class CSVImport extends \LORIS\cbigr_api\Endpoint
             'CenterID'     => $centerID,
             'ProjectID'    => $projectID,
             'Visit_label'  => $visitLabel,
-            'UserID'       => $user->getId(),
+            'UserID'       => $user->getUsername(),
             'Active'       => 'Y',
             'Submitted'    => 'N',
             'Current_stage' => 'Not Started',

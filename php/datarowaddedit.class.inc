@@ -111,14 +111,31 @@ class DataRowAddEdit extends \LORIS\cbigr_api\Endpoint
         if (isset($values['COLLECTION_DATE']) && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $values['COLLECTION_DATE'])) {
             $errors['COLLECTION_DATE'] = "must be in YYYY-MM-DD format";
         }
-        // SEX is only required when PSCID doesn't already match an existing
-        // candidate -- CSVImport::parseCSV() creates a new candidate in that
-        // case and needs SEX to do so.
-        if (isset($values['PSCID'] )) {
+        // Existing candidates can be identified by either an NBC external ID
+        // or their core PSCID.
+        if (isset($values['PSCID']) && trim((string) $values['PSCID']) !== '') {
+            $identifier = trim((string) $values['PSCID']);
             $existingCandID = $DB->pselectOne(
-                "SELECT CandID FROM candidate WHERE PSCID = :pscid",
-                ["pscid" => $values['PSCID']]
+                "SELECT cper.CandID
+                 FROM candidate_project_extid_rel cper
+                 JOIN Project_external pe
+                   ON pe.ProjectExternalID = cper.ProjectExternalID
+                 WHERE pe.Name = :name
+                   AND LOWER(TRIM(cper.ExtStudyID)) = LOWER(TRIM(:externalID))",
+                [
+                    'name' => 'NBC',
+                    'externalID' => $identifier,
+                ]
             );
+            if (empty($existingCandID)) {
+                $existingCandID = $DB->pselectOne(
+                    "SELECT CandID
+                     FROM candidate
+                     WHERE PSCID <> 'scanner'
+                       AND LOWER(TRIM(PSCID)) = LOWER(TRIM(:pscid))",
+                    ['pscid' => $identifier]
+                );
+            }
             if (empty($existingCandID)) {
                 $creatingCandidate = true;
             }
